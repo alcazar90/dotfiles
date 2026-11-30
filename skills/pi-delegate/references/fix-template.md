@@ -1,7 +1,9 @@
 # Fix file template (fix-N.md)
 
 Send with `pi-run.sh -r ... fix-N.md` so pi keeps the context of the original task.
-Escalate detail each round: symptom, then expected behavior, then exact code.
+Describe the defect, never the fix in code. Escalate detail each round: symptom, then expected
+behavior and where it goes wrong, then the item split into smaller requirements with an example
+input and its expected output.
 
 ```markdown
 # Fix round N: <one line>
@@ -16,8 +18,8 @@ Ran: `<exact command>`
 Expected: <exact expected output>
 Got: <exact output>
 In: /abs/path/file.py, function `name`
-Fix (round 2+): <expected behavior in words>
-Exact code (round 3): <the code>
+Expected behavior (round 2+): <in words: what the code should do here>
+Smaller steps (round 3): <the item split into requirements, each with an example input and output>
 Acceptance: `<command that prints OK for this item>`
 
 ## 2. ...
