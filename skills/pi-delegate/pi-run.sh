@@ -1,12 +1,16 @@
 #!/bin/bash
 # pi-run.sh: send a task file to pi (local llama.cpp model) in a Rex tab and block until pi is done.
 #
-# usage: pi-run.sh [-s SESSION] -m MODEL_ID [-t SECONDS] [-r] [-n NAME] [-l LOGFILE] TASK_FILE
+# usage: pi-run.sh [-s SESSION] -m MODEL_ID [-t SECONDS] [-r] [-k] [-n NAME] [-l LOGFILE] TASK_FILE
 #   -s  Rex session (default: the session of the calling pane)
 #   -m  full model ID (required; alias resolution is done by the caller, see models.md)
 #   -t  give up after SECONDS (default 900). On timeout pi is interrupted (Escape).
-#   -r  reuse the existing pi tab (keeps pi's context): for fix rounds only.
+#   -r  reuse the existing pi tab (keeps pi's context): the previous run must have used -k,
+#       because by default the tab is closed when the run ends. Prefer a fresh session per
+#       fix round (the fix file carries what pi needs): a long context makes pi abort.
 #       Default is a FRESH pi session in the current directory for every task.
+#   -k  keep the pi tab open after the run (default: close it, so it stops holding KV cache on
+#       the llama server and the next run starts clean). Needed only if the next round uses -r.
 #   -n  name this task's tab "pi-<model name>-NAME" so several tasks can run in parallel, even on
 #       the same model (letters, digits, _ and - only). Use the same -n with -r for its fix rounds.
 #       Without -n the tab is "pi-<model name>" and a second run replaces the first.
@@ -21,12 +25,13 @@
 # Rex shows its own tab indicator and notification when pi finishes, so this script
 # does not notify.
 #
-# exit: 0 done, 1 pi reported error/blocked, 2 timeout, 3 setup failure
+# exit: 0 done, 1 pi reported error/blocked, 2 timeout, 3 setup failure,
+#       4 pi stopped with "Operation aborted" (the work is probably incomplete: diff the files)
 set -u
 
-SESSION="" MODEL_IN="" TIMEOUT=900 REUSE=0 LOG="" NAME=""
-while getopts "s:m:t:l:rn:" o; do
-  case $o in s) SESSION=$OPTARG;; m) MODEL_IN=$OPTARG;; t) TIMEOUT=$OPTARG;; l) LOG=$OPTARG;; r) REUSE=1;; n) NAME=$OPTARG;; *) exit 3;; esac
+SESSION="" MODEL_IN="" TIMEOUT=900 REUSE=0 KEEP=0 LOG="" NAME=""
+while getopts "s:m:t:l:rkn:" o; do
+  case $o in s) SESSION=$OPTARG;; m) MODEL_IN=$OPTARG;; t) TIMEOUT=$OPTARG;; l) LOG=$OPTARG;; r) REUSE=1;; k) KEEP=1;; n) NAME=$OPTARG;; *) exit 3;; esac
 done
 shift $((OPTIND-1))
 TASK="${1:-}"
@@ -76,7 +81,7 @@ fi
 # 3. pi tab (label exists == pi still running, since the tab closes when pi exits)
 exists() { rex block inspect -s "$SESSION" "$LABEL" --json >/dev/null 2>&1; }
 pi_state() { rex block call -s "$SESSION" -b "$BLOCK" program_status 2>/dev/null | jq -r '.records[0] | "\(.state // "none") \(.updated_at // "")"'; }
-if [ $REUSE = 0 ] && exists; then
+quit_pi() {
   # Escape first: a pi that is still working (e.g. after a timeout) would otherwise
   # queue /quit as a prompt instead of exiting.
   rex send-key -s "$SESSION" -b "$LABEL" escape; sleep 1
@@ -84,7 +89,11 @@ if [ $REUSE = 0 ] && exists; then
   for _ in 1 2; do rex send-key -s "$SESSION" -b "$LABEL" enter; for _ in 1 2 3 4 5; do exists || break; sleep 1; done; exists || break; done
   # last resort: closing the block ends the program running in it
   exists && { rex block close -s "$SESSION" "$LABEL" >/dev/null 2>&1; sleep 1; }
-  exists && { echo "pi-run: could not close the old pi tab" >&2; exit 3; }
+  exists && return 1
+  return 0
+}
+if [ $REUSE = 0 ] && exists; then
+  quit_pi || { echo "pi-run: could not close the old pi tab" >&2; exit 3; }
 fi
 [ $REUSE = 1 ] && ! exists && echo "pi-run: no pi tab to reuse; starting fresh"
 FRESH=0
@@ -129,8 +138,14 @@ done
 
 # 5. report: full capture to the log, the tail to stdout
 rex capture -s "$SESSION" -b "$BLOCK" --trim > "$LOG" 2>/dev/null
+# pi can stop on its own ("Operation aborted") while still reporting done: surface it as its own result
+if [ "$RESULT" = done ] && grep -v '^─*$' "$LOG" | tail -12 | grep -q "Operation aborted"; then RESULT=aborted; fi
 echo "pi-run: result=$RESULT"
 echo "pi-run: full pi screen + scrollback: $LOG"
 echo "----- last of pi's screen -----"
 grep -v '^─*$' "$LOG" | tail -25
-case "$RESULT" in done) exit 0;; timeout) exit 2;; *) exit 1;; esac
+# release the tab (and the KV cache pi holds on the server) unless the next round reuses it
+if [ $KEEP = 0 ]; then
+  quit_pi && echo "pi-run: pi tab closed (use -k to keep it for a -r round)" || echo "pi-run: could not close the pi tab $LABEL" >&2
+fi
+case "$RESULT" in done) exit 0;; timeout) exit 2;; aborted) exit 4;; *) exit 1;; esac
