@@ -1,6 +1,6 @@
 ---
 name: pi-delegate
-description: Hand coding work to the local llama.cpp model (through pi, in a visible Rex tab) so Claude spends its own tokens on writing the task and reviewing, not on editing. Use whenever the user says "run pi", "have pi do it", "use the local model", "delegate to pi", "offload this", "save tokens on this edit", or names a model alias (see models.md), even if they do not mention pi or Rex explicitly.
+description: Hand coding work to the local llama.cpp model (through pi, in a visible Rex tab) so Claude spends its own tokens on writing the task and reviewing, not on editing. Use whenever the user says "run pi", "have pi do it", "use the local model", "delegate to pi", "offload this", "save tokens on this edit", "give this handoff to pi", or names a model alias (see models.md), even if they do not mention pi or Rex explicitly.
 ---
 
 # Delegating work to a local model: Claude + Rex + pi + llama.cpp
@@ -91,6 +91,45 @@ code itself only when the user says so.
 4. **Verify yourself**: diff against the snapshot, compile, run the check and the real
    program. Do not trust pi's summary; it often says done after only checking syntax.
 5. **If anything is incomplete or wrong, send it back to pi** (Review loop).
+
+## From a handoff prompt
+
+A handoff (a markdown plan written for a capable agent, e.g. "make me a handoff prompt for
+another trusted agent") is a plan, not a pi task: it trusts the reader and leaves out the
+precision a small model needs. When the user says to hand it to pi:
+
+1. Keep the handoff as the plan (`handoff.md` in the scratchpad, or the artifact if one was
+   published). Never send it to pi as is.
+2. Split it into `task-N.md` files from `references/task-template.md`: one concern per task,
+   no more than about 60 new lines each, ordered by dependency, and mark which tasks can run
+   in parallel (different files, no shared build). Fill in what the handoff left to the
+   reader's judgment: exact paths, signatures of existing code, examples, a strict check.
+   Where the handoff leaves a decision open, decide it and say so in the task's goal; ask
+   the user only when the choice changes behavior they care about.
+3. Review if the user asked for it (below), then run each task through the Workflow
+   (snapshot, run, verify, Review loop). After the last task, check the handoff's own
+   acceptance criteria yourself: the tasks passing does not mean the plan is done.
+
+### Review before delegating (opt-in)
+
+Default: no review; launch pi once the tasks are written. Review only when the user asks
+("let me review first", "revisemos antes", "quiero ver las tareas", or the handoff itself
+says so). Once asked, keep reviewing handoffs for the rest of the session until they say
+otherwise.
+
+Review inside Claude Code with AskUserQuestion previews, so the user reads each task in the
+side panel without opening files:
+- First, if there is more than one task, one question on the split: header `Plan`, options
+  "Looks right" (Recommended) and "Change the split", both with a preview of the task list
+  (number, title, files, order, parallel groups, model).
+- Then one question per task, up to 4 per call (more tasks: more calls, in order). Header
+  `Task N`, question "<title>: delegate to pi as written?", options "Delegate as is"
+  (Recommended), "Amend", "Skip". Give every option the same `preview`: the task's goal,
+  requirements and check (cut the rest if long; put the file's absolute path in the question).
+- Act on the answers and the user's notes: notes on "Delegate as is" are applied without
+  asking again; "Amend" means apply the notes (or ask what to change if there are none) and
+  show that task again; "Skip" drops it, and you say which later tasks depended on it.
+- Launch pi only after every task is approved or skipped.
 
 ## Running tasks in parallel
 
